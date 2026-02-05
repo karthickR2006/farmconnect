@@ -1,0 +1,7 @@
+// Import necessary modules
+const nodemon = require('nodemon');
+
+// nodemon configuration for development
+
+// To run: npm run dev
+// This will automatically restart the server when files change
