@@ -2,8 +2,10 @@ import React, { useState, useEffect } from 'react';
 import { orderAPI } from '../../services/api';
 import { ToastContainer, toast } from 'react-toastify';
 import { FaTruck, FaClock, FaCheckCircle, FaMapMarkerAlt, FaPhone } from 'react-icons/fa';
+import useTranslation from '../../hooks/useTranslation';
 
 const CustomerOrders = () => {
+  const { t } = useTranslation();
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [expandedOrder, setExpandedOrder] = useState(null);
@@ -17,7 +19,7 @@ const CustomerOrders = () => {
       const response = await orderAPI.getMyOrders();
       setOrders(response.data.orders);
     } catch (error) {
-      toast.error('Failed to load orders');
+      toast.error(t('failedLoadOrders'));
       // Mock data fallback
       setOrders([
         {
@@ -72,10 +74,10 @@ const CustomerOrders = () => {
   const cancelOrder = async (orderId) => {
     try {
       await orderAPI.cancelOrder(orderId);
-      toast.success('Order cancelled successfully');
+      toast.success(t('orderCancelledSuccess'));
       fetchOrders();
     } catch (error) {
-      toast.error('Failed to cancel order');
+      toast.error(t('failedCancelOrder'));
     }
   };
 
@@ -83,8 +85,10 @@ const CustomerOrders = () => {
     switch (status) {
       case 'delivered':
         return <FaCheckCircle className="text-green-500 text-2xl" />;
+      case 'out_for_delivery':
       case 'in_transit':
         return <FaTruck className="text-blue-500 text-2xl" />;
+      case 'preparing':
       case 'pending':
         return <FaClock className="text-yellow-500 text-2xl" />;
       default:
@@ -95,9 +99,11 @@ const CustomerOrders = () => {
   const getStatusColor = (status) => {
     const colors = {
       pending: 'bg-yellow-100 text-yellow-800 border-yellow-300',
+      preparing: 'bg-orange-100 text-orange-800 border-orange-300',
       confirmed: 'bg-blue-100 text-blue-800 border-blue-300',
       processing: 'bg-purple-100 text-purple-800 border-purple-300',
       in_transit: 'bg-cyan-100 text-cyan-800 border-cyan-300',
+      out_for_delivery: 'bg-cyan-100 text-cyan-800 border-cyan-300',
       shipped: 'bg-cyan-100 text-cyan-800 border-cyan-300',
       delivered: 'bg-green-100 text-green-800 border-green-300',
       cancelled: 'bg-red-100 text-red-800 border-red-300',
@@ -108,8 +114,10 @@ const CustomerOrders = () => {
   const getStatusStep = (status) => {
     const steps = {
       pending: 1,
+      preparing: 2,
       confirmed: 2,
       processing: 2,
+      out_for_delivery: 3,
       in_transit: 3,
       shipped: 3,
       delivered: 4,
@@ -118,13 +126,21 @@ const CustomerOrders = () => {
     return steps[status] || 0;
   };
 
+  const getPrimaryFarmer = (order) => {
+    if (order?.farmer) return order.farmer;
+    if (!order?.items || order.items.length === 0) return null;
+
+    const firstItemWithFarmer = order.items.find((item) => item?.farmer);
+    return firstItemWithFarmer?.farmer || null;
+  };
+
   const OrderTimeline = ({ order }) => {
-    const steps = ['Pending', 'Confirmed', 'In Transit', 'Delivered'];
+    const steps = [t('pendingStep'), t('confirmedStep'), t('inTransitStep'), t('deliveredStep')];
     const currentStep = getStatusStep(order.status);
 
     return (
       <div className="bg-gray-50 rounded-lg p-6 mt-4">
-        <h4 className="font-bold text-gray-800 mb-4">📍 Delivery Status</h4>
+        <h4 className="font-bold text-gray-800 mb-4">📍 {t('deliveryStatus')}</h4>
         <div className="flex justify-between mb-6">
           {steps.map((step, idx) => (
             <div key={idx} className="flex flex-col items-center flex-1">
@@ -155,27 +171,55 @@ const CustomerOrders = () => {
           <div className="bg-white rounded-lg p-4 border-l-4 border-blue-500">
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <p className="text-xs text-gray-500 uppercase font-semibold">Tracking Number</p>
+                <p className="text-xs text-gray-500 uppercase font-semibold">{t('trackingNumber')}</p>
                 <p className="text-sm font-bold text-gray-800">{order.tracking.trackingNumber}</p>
               </div>
               <div>
-                <p className="text-xs text-gray-500 uppercase font-semibold">Est. Delivery</p>
+                <p className="text-xs text-gray-500 uppercase font-semibold">{t('estDelivery')}</p>
                 <p className="text-sm font-bold text-gray-800">{order.tracking.estimatedDelivery}</p>
               </div>
               <div className="col-span-2">
-                <p className="text-xs text-gray-500 uppercase font-semibold">Current Location</p>
+                <p className="text-xs text-gray-500 uppercase font-semibold">{t('currentLocation')}</p>
                 <p className="text-sm font-bold text-gray-800 flex items-center">
                   <FaMapMarkerAlt className="mr-2 text-red-500" />
                   {order.tracking.currentLocation}
                 </p>
               </div>
               <div className="col-span-2">
-                <p className="text-xs text-gray-500 uppercase font-semibold">Last Update</p>
+                <p className="text-xs text-gray-500 uppercase font-semibold">{t('lastUpdate')}</p>
                 <p className="text-xs text-gray-700">{order.tracking.lastUpdate}</p>
               </div>
             </div>
           </div>
         )}
+
+        <div className="bg-white rounded-lg p-4 border border-gray-200 mt-4">
+          <h5 className="font-bold text-gray-800 mb-3">Delivery Details</h5>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+            <div>
+              <p className="text-xs text-gray-500 uppercase font-semibold">Delivery Address</p>
+              <p className="font-semibold text-gray-800">
+                {[order.deliveryAddress?.street, order.deliveryAddress?.city, order.deliveryAddress?.state]
+                  .filter(Boolean)
+                  .join(', ') || 'N/A'}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-gray-500 uppercase font-semibold">Expected Delivery</p>
+              <p className="font-semibold text-gray-800">
+                {order.deliveryDate ? new Date(order.deliveryDate).toLocaleDateString('en-IN') : 'N/A'}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-gray-500 uppercase font-semibold">Payment Method</p>
+              <p className="font-semibold text-gray-800">{(order.paymentMethod || 'N/A').toUpperCase()}</p>
+            </div>
+            <div>
+              <p className="text-xs text-gray-500 uppercase font-semibold">Payment Status</p>
+              <p className="font-semibold text-gray-800">{order.paymentStatus || 'pending'}</p>
+            </div>
+          </div>
+        </div>
       </div>
     );
   };
@@ -183,7 +227,7 @@ const CustomerOrders = () => {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-gray-100">
-        <p className="text-2xl text-gray-600">📦 Loading your orders...</p>
+        <p className="text-2xl text-gray-600">{t('loadingOrders')}</p>
       </div>
     );
   }
@@ -194,8 +238,8 @@ const CustomerOrders = () => {
 
       {/* Header */}
       <div className="mb-12">
-        <h1 className="text-4xl font-bold text-gray-800 mb-2">📦 My Orders</h1>
-        <p className="text-gray-600">Track your orders and delivery status</p>
+        <h1 className="text-4xl font-bold text-gray-800 mb-2">📦 {t('ordersPageTitle')}</h1>
+        <p className="text-gray-600">{t('ordersPageSub')}</p>
       </div>
 
       {orders.length === 0 ? (
@@ -206,6 +250,9 @@ const CustomerOrders = () => {
       ) : (
         <div className="space-y-6">
           {orders.map((order) => (
+            (() => {
+              const farmer = getPrimaryFarmer(order);
+              return (
             <div
               key={order._id}
               className="bg-white rounded-xl shadow-lg overflow-hidden hover:shadow-xl transition-shadow"
@@ -261,21 +308,71 @@ const CustomerOrders = () => {
                     </div>
                   </div>
 
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-6">
+                    <div className="bg-gray-50 rounded-lg p-3">
+                      <p className="text-xs text-gray-500 uppercase font-semibold">Customer Name</p>
+                      <p className="font-semibold text-gray-800">{order.customerName || 'N/A'}</p>
+                    </div>
+                    <div className="bg-gray-50 rounded-lg p-3">
+                      <p className="text-xs text-gray-500 uppercase font-semibold">Phone Number</p>
+                      <p className="font-semibold text-gray-800">{order.customerPhone || 'N/A'}</p>
+                    </div>
+                    <div className="bg-gray-50 rounded-lg p-3">
+                      <p className="text-xs text-gray-500 uppercase font-semibold">Delivery Date</p>
+                      <p className="font-semibold text-gray-800">
+                        {order.deliveryDate ? new Date(order.deliveryDate).toLocaleDateString('en-IN') : 'N/A'}
+                      </p>
+                    </div>
+                    <div className="bg-gray-50 rounded-lg p-3">
+                      <p className="text-xs text-gray-500 uppercase font-semibold">Preferred Delivery Time</p>
+                      <p className="font-semibold text-gray-800">{order.preferredDeliveryTime || 'N/A'}</p>
+                    </div>
+                  </div>
+
                   {/* Farmer Info */}
-                  {order.farmer && (
+                  {farmer && (
                     <div className="bg-green-50 rounded-lg p-4 mb-6 border-l-4 border-green-600">
                       <h4 className="font-bold text-gray-800 mb-3">👨‍🌾 Farmer Information</h4>
                       <div className="flex items-center justify-between">
                         <div>
-                          <p className="text-gray-700 font-semibold">{order.farmer.name}</p>
+                          <p className="text-gray-700 font-semibold">{farmer.farmName || farmer.name}</p>
                           <p className="text-sm text-gray-600">Farmer ID: FRM#001</p>
                         </div>
-                        <a
-                          href={`tel:${order.farmer.phone}`}
-                          className="bg-green-600 text-white px-4 py-2 rounded-lg font-semibold flex items-center gap-2 hover:bg-green-700 transition"
-                        >
-                          <FaPhone /> Call
-                        </a>
+                        {farmer.phone ? (
+                          <a
+                            href={`tel:${farmer.phone}`}
+                            className="bg-green-600 text-white px-4 py-2 rounded-lg font-semibold flex items-center gap-2 hover:bg-green-700 transition"
+                          >
+                            <FaPhone /> Call Farmer
+                          </a>
+                        ) : (
+                          <span className="text-sm text-gray-500">Farmer phone not available</span>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {order.deliveryAssignment && (
+                    <div className="bg-blue-50 rounded-lg p-4 mb-6 border-l-4 border-blue-600">
+                      <h4 className="font-bold text-gray-800 mb-3">🚚 Delivery Partner</h4>
+                      <div className="flex items-center justify-between gap-4">
+                        <div>
+                          <p className="text-gray-700 font-semibold">{order.deliveryAssignment.partnerName || 'N/A'}</p>
+                          <p className="text-sm text-gray-600">Phone: {order.deliveryAssignment.partnerPhone || 'N/A'}</p>
+                          {order.deliveryAssignment.vehicle && (
+                            <p className="text-sm text-gray-600">Vehicle: {order.deliveryAssignment.vehicle}</p>
+                          )}
+                        </div>
+                        {order.deliveryAssignment.partnerPhone ? (
+                          <a
+                            href={`tel:${order.deliveryAssignment.partnerPhone}`}
+                            className="bg-blue-600 text-white px-4 py-2 rounded-lg font-semibold flex items-center gap-2 hover:bg-blue-700 transition"
+                          >
+                            <FaPhone /> Call Delivery
+                          </a>
+                        ) : (
+                          <span className="text-sm text-gray-500">Delivery phone not available</span>
+                        )}
                       </div>
                     </div>
                   )}
@@ -300,6 +397,8 @@ const CustomerOrders = () => {
                 </div>
               )}
             </div>
+              );
+            })()
           ))}
         </div>
       )}

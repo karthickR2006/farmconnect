@@ -55,6 +55,13 @@ const userSchema = new mongoose.Schema({
   farmName: String,
   farmSize: String, // in acres
   cropsGrown: [String],
+  // Banking information for farmers (optional)
+  bankDetails: {
+    accountNumber: String,
+    ifsc: String,
+    bankName: String,
+    holderName: String,
+  },
   
   // Customer specific fields
   preferredLanguage: {

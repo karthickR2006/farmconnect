@@ -97,6 +97,12 @@ Content-Type: application/json
     "city": "Delhi",
     "state": "Delhi",
     "zipCode": "110001"
+  },
+  "bankDetails": {
+    "accountNumber": "1234567890",
+    "ifsc": "SBIN0001234",
+    "bankName": "State Bank",
+    "holderName": "John Updated"
   }
 }
 ```
@@ -357,6 +363,36 @@ Response:
   "estimatedDelivery": "2024-02-01"
 }
 ```
+
+
+
+---
+
+### 7. Support
+
+#### Submit Support Ticket
+```
+POST /support
+Content-Type: application/json
+
+{
+  "name": "Your Name",
+  "email": "you@example.com",
+  "subject": "Brief subject",
+  "message": "Detailed message about your issue"
+}
+```
+
+Response:
+```
+{
+  "success": true,
+  "message": "Support ticket submitted successfully",
+  "ticket": { ... }
+}
+```
+
+This endpoint is public; authentication is not required. Tickets are saved in the database and can be reviewed by admins later.
 
 ---
 

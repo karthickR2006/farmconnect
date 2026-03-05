@@ -3,6 +3,7 @@ const User = require('../models/User');
 const Order = require('../models/Order');
 const Product = require('../models/Product');
 const Payment = require('../models/Payment');
+const SupportTicket = require('../models/SupportTicket');
 const { authenticateToken, authorizeRole } = require('../middleware/auth');
 
 const router = express.Router();
@@ -45,12 +46,44 @@ router.get('/stats', authenticateToken, authorizeRole('admin'), async (req, res)
 // Combined analytics endpoint for admin dashboard
 router.get('/analytics', authenticateToken, authorizeRole('admin'), async (req, res) => {
   try {
+    const now = new Date();
+    const startOfCurrentMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const startOfLast4Months = new Date(now.getFullYear(), now.getMonth() - 3, 1);
+
     const totalRevenue = await Payment.aggregate([
       { $match: { status: 'completed' } },
       { $group: { _id: null, total: { $sum: '$amount' } } },
     ]);
 
     const totalOrders = await Order.countDocuments();
+    const totalCustomers = await User.countDocuments({ role: 'customer' });
+    const totalFarmers = await User.countDocuments({ role: 'farmer' });
+    const activeProducts = await Product.countDocuments();
+
+    const monthlyRevenueAgg = await Payment.aggregate([
+      {
+        $match: {
+          status: 'completed',
+          createdAt: { $gte: startOfLast4Months },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            year: { $year: '$createdAt' },
+            month: { $month: '$createdAt' },
+          },
+          amount: { $sum: '$amount' },
+        },
+      },
+      { $sort: { '_id.year': 1, '_id.month': 1 } },
+    ]);
+
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const monthlyRevenue = monthlyRevenueAgg.map((item) => ({
+      month: monthNames[item._id.month - 1],
+      amount: item.amount,
+    }));
 
     // Top products by quantity sold
     const topProductsAgg = await Order.aggregate([
@@ -75,19 +108,53 @@ router.get('/analytics', authenticateToken, authorizeRole('admin'), async (req, 
     ]);
 
     const topProducts = topProductsAgg.map(p => ({
-      product: p.productDetails[0] || {},
-      totalQuantity: p.totalQuantity,
-      totalRevenue: p.totalRevenue,
+      name: p.productDetails[0]?.name || 'Unknown Product',
+      sales: p.totalQuantity,
+      revenue: p.totalRevenue,
     }));
 
     const recentPayments = await Payment.find({}).sort({ createdAt: -1 }).limit(10).populate('order');
+
+    const orderStatusCounts = await Order.aggregate([
+      { $group: { _id: '$status', count: { $sum: 1 } } },
+    ]);
+    const statusMap = orderStatusCounts.reduce((acc, row) => {
+      acc[row._id] = row.count;
+      return acc;
+    }, {});
+
+    const deliveredCount = statusMap.delivered || 0;
+    const inTransitCount = (statusMap.out_for_delivery || 0) + (statusMap.shipped || 0) + (statusMap.in_transit || 0);
+    const pendingCount = (statusMap.pending || 0) + (statusMap.preparing || 0) + (statusMap.confirmed || 0) + (statusMap.processing || 0);
+
+    const currentMonthOrders = await Order.countDocuments({ createdAt: { $gte: startOfCurrentMonth } });
+    const startOfPreviousMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+    const endOfPreviousMonth = new Date(now.getFullYear(), now.getMonth(), 1);
+    const previousMonthOrders = await Order.countDocuments({
+      createdAt: { $gte: startOfPreviousMonth, $lt: endOfPreviousMonth },
+    });
+
+    const growth = previousMonthOrders > 0
+      ? Number((((currentMonthOrders - previousMonthOrders) / previousMonthOrders) * 100).toFixed(1))
+      : (currentMonthOrders > 0 ? 100 : 0);
 
     res.json({
       success: true,
       analytics: {
         totalRevenue: totalRevenue[0]?.total || 0,
         totalOrders,
+        totalCustomers,
+        totalFarmers,
+        activeProducts,
+        monthlyRevenue,
         topProducts,
+        orderStatus: {
+          delivered: deliveredCount,
+          inTransit: inTransitCount,
+          pending: pendingCount,
+        },
+        thisMonthOrders: currentMonthOrders,
+        growth,
         recentPayments,
       },
     });
@@ -183,6 +250,153 @@ router.get('/users', authenticateToken, authorizeRole('admin'), async (req, res)
   }
 });
 
+// Get farmers (admin)
+router.get('/farmers', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const farmers = await User.find({ role: 'farmer' })
+      .select('-password')
+      .sort({ createdAt: -1 });
+
+    res.json({
+      success: true,
+      farmers,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// Approve farmer (admin)
+router.put('/farmers/:id/approve', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const farmer = await User.findOneAndUpdate(
+      { _id: req.params.id, role: 'farmer' },
+      { isVerified: true, isActive: true, updatedAt: Date.now() },
+      { new: true }
+    ).select('-password');
+
+    if (!farmer) {
+      return res.status(404).json({ success: false, message: 'Farmer not found' });
+    }
+
+    res.json({ success: true, message: 'Farmer approved successfully', farmer });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// Edit farmer details (admin)
+router.put('/farmers/:id', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const { name, phone, farmName, farmSize } = req.body;
+
+    const farmer = await User.findOneAndUpdate(
+      { _id: req.params.id, role: 'farmer' },
+      {
+        ...(name !== undefined ? { name } : {}),
+        ...(phone !== undefined ? { phone } : {}),
+        ...(farmName !== undefined ? { farmName } : {}),
+        ...(farmSize !== undefined ? { farmSize } : {}),
+        updatedAt: Date.now(),
+      },
+      { new: true, runValidators: true }
+    ).select('-password');
+
+    if (!farmer) {
+      return res.status(404).json({ success: false, message: 'Farmer not found' });
+    }
+
+    res.json({ success: true, message: 'Farmer updated successfully', farmer });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// Reject farmer account (admin)
+router.put('/farmers/:id/reject', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const farmer = await User.findOneAndUpdate(
+      { _id: req.params.id, role: 'farmer' },
+      { isVerified: false, isActive: false, updatedAt: Date.now() },
+      { new: true }
+    ).select('-password');
+
+    if (!farmer) {
+      return res.status(404).json({ success: false, message: 'Farmer not found' });
+    }
+
+    res.json({ success: true, message: 'Farmer rejected and deactivated', farmer });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// Delete farmer (admin) - soft delete by disabling account
+router.delete('/farmers/:id', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const farmer = await User.findOneAndUpdate(
+      { _id: req.params.id, role: 'farmer' },
+      { isActive: false, updatedAt: Date.now() },
+      { new: true }
+    ).select('-password');
+
+    if (!farmer) {
+      return res.status(404).json({ success: false, message: 'Farmer not found' });
+    }
+
+    res.json({ success: true, message: 'Farmer account deactivated', farmer });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// Get all products (admin)
+router.get('/products', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const products = await Product.find({})
+      .populate('farmer', 'name farmName email phone')
+      .sort({ createdAt: -1 });
+
+    res.json({ success: true, products });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// Update product (admin)
+router.put('/products/:id', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const product = await Product.findByIdAndUpdate(
+      req.params.id,
+      { ...req.body, updatedAt: Date.now() },
+      { new: true, runValidators: true }
+    ).populate('farmer', 'name farmName email phone');
+
+    if (!product) {
+      return res.status(404).json({ success: false, message: 'Product not found' });
+    }
+
+    res.json({ success: true, message: 'Product updated successfully', product });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// Delete product (admin)
+router.delete('/products/:id', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const product = await Product.findByIdAndDelete(req.params.id);
+
+    if (!product) {
+      return res.status(404).json({ success: false, message: 'Product not found' });
+    }
+
+    res.json({ success: true, message: 'Product deleted successfully' });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
 // Get all orders
 router.get('/orders', authenticateToken, authorizeRole('admin'), async (req, res) => {
   try {
@@ -193,6 +407,7 @@ router.get('/orders', authenticateToken, authorizeRole('admin'), async (req, res
 
     const orders = await Order.find(query)
       .populate('customer', 'name email')
+      .populate('items.product', 'name price unit category')
       .populate('items.farmer', 'name farmName')
       .limit(limit * 1)
       .skip((page - 1) * limit)
@@ -239,6 +454,220 @@ router.put('/users/:id/status', authenticateToken, authorizeRole('admin'), async
       success: false,
       message: error.message,
     });
+  }
+});
+
+// Update order status (admin)
+router.put('/orders/:id/status', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const { status } = req.body;
+    const allowedStatuses = ['pending', 'preparing', 'out_for_delivery', 'delivered', 'cancelled'];
+
+    if (!allowedStatuses.includes(status)) {
+      return res.status(400).json({ success: false, message: 'Invalid order status' });
+    }
+
+    const order = await Order.findByIdAndUpdate(
+      req.params.id,
+      { status, updatedAt: Date.now() },
+      { new: true }
+    )
+      .populate('customer', 'name email phone')
+      .populate('items.farmer', 'name farmName');
+
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    res.json({ success: true, message: 'Order status updated', order });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// Assign delivery partner (admin)
+router.put('/orders/:id/assign-delivery', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const { partnerName, partnerPhone, vehicle } = req.body;
+
+    if (!partnerName || !partnerPhone) {
+      return res.status(400).json({
+        success: false,
+        message: 'Partner name and phone are required',
+      });
+    }
+
+    const order = await Order.findByIdAndUpdate(
+      req.params.id,
+      {
+        deliveryAssignment: {
+          partnerName,
+          partnerPhone,
+          vehicle: vehicle || '',
+          assignedAt: new Date(),
+        },
+        status: 'out_for_delivery',
+        updatedAt: Date.now(),
+      },
+      { new: true }
+    )
+      .populate('customer', 'name email phone')
+      .populate('items.farmer', 'name farmName');
+
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    res.json({ success: true, message: 'Delivery partner assigned successfully', order });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// Payment monitoring - list payments
+router.get('/payments', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const { status } = req.query;
+    const query = status ? { status } : {};
+
+    const payments = await Payment.find(query)
+      .populate('customer', 'name email phone')
+      .populate('order', 'orderNumber totalAmount status')
+      .sort({ createdAt: -1 });
+
+    res.json({ success: true, payments });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// Payment monitoring - update payment status
+router.put('/payments/:id/status', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const { status, failureReason } = req.body;
+    const allowed = ['initiated', 'processing', 'completed', 'failed', 'refunded'];
+
+    if (!allowed.includes(status)) {
+      return res.status(400).json({ success: false, message: 'Invalid payment status' });
+    }
+
+    const updateDoc = {
+      status,
+      ...(failureReason ? { failureReason } : {}),
+      updatedAt: Date.now(),
+    };
+
+    if (status === 'completed') {
+      updateDoc.payoutStatus = 'pending';
+    }
+
+    const payment = await Payment.findByIdAndUpdate(
+      req.params.id,
+      updateDoc,
+      { new: true }
+    )
+      .populate('customer', 'name email phone')
+      .populate('order', 'orderNumber totalAmount status paymentStatus');
+
+    if (!payment) {
+      return res.status(404).json({ success: false, message: 'Payment not found' });
+    }
+
+    // Keep order paymentStatus aligned for admin manual updates.
+    if (payment.order) {
+      const order = await Order.findById(payment.order._id);
+      if (order) {
+        if (status === 'completed') {
+          order.paymentStatus = 'completed';
+        } else if (status === 'failed') {
+          order.paymentStatus = 'failed';
+        } else if (status === 'refunded') {
+          order.paymentStatus = 'refunded';
+        } else {
+          order.paymentStatus = 'pending';
+        }
+        order.updatedAt = Date.now();
+        await order.save();
+      }
+    }
+
+    res.json({ success: true, message: 'Payment status updated', payment });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// Process farmer payout (admin-first model)
+router.put('/payments/:id/payout', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const { payoutReference } = req.body;
+
+    const payment = await Payment.findById(req.params.id)
+      .populate('order', 'orderNumber status paymentStatus');
+
+    if (!payment) {
+      return res.status(404).json({ success: false, message: 'Payment not found' });
+    }
+
+    if (payment.status !== 'completed') {
+      return res.status(400).json({ success: false, message: 'Only completed payments can be settled to farmers' });
+    }
+
+    if (payment.payoutStatus === 'processed') {
+      return res.status(400).json({ success: false, message: 'Payout already processed' });
+    }
+
+    payment.payoutStatus = 'processed';
+    payment.payoutProcessedAt = new Date();
+    payment.payoutReference = payoutReference || `PAYOUT_${Date.now()}`;
+    payment.updatedAt = Date.now();
+    await payment.save();
+
+    res.json({
+      success: true,
+      message: 'Farmer payout processed successfully',
+      payment,
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// Complaints management - list tickets
+router.get('/complaints', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const tickets = await SupportTicket.find({})
+      .populate('user', 'name email role')
+      .sort({ createdAt: -1 });
+
+    res.json({ success: true, tickets });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+});
+
+// Complaints management - update ticket status
+router.put('/complaints/:id/status', authenticateToken, authorizeRole('admin'), async (req, res) => {
+  try {
+    const { status } = req.body;
+    const allowed = ['open', 'closed'];
+    if (!allowed.includes(status)) {
+      return res.status(400).json({ success: false, message: 'Invalid complaint status' });
+    }
+
+    const ticket = await SupportTicket.findByIdAndUpdate(
+      req.params.id,
+      { status },
+      { new: true }
+    ).populate('user', 'name email role');
+
+    if (!ticket) {
+      return res.status(404).json({ success: false, message: 'Complaint not found' });
+    }
+
+    res.json({ success: true, message: 'Complaint status updated', ticket });
+  } catch (error) {
+    res.status(500).json({ success: false, message: error.message });
   }
 });
 

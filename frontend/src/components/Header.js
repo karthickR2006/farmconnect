@@ -1,12 +1,15 @@
 import React from 'react';
-import { FaLeaf, FaUser, FaSignOutAlt, FaBars, FaTimes, FaShoppingCart, FaChartBar } from 'react-icons/fa';
+import { FaUser, FaSignOutAlt, FaBars, FaTimes, FaShoppingCart, FaChartBar } from 'react-icons/fa';
 import { Link, useNavigate } from 'react-router-dom';
 import useAuthStore from '../store/authStore';
+import LanguageSelector from './LanguageSelector';
+import useTranslation from '../hooks/useTranslation';
 
 const Header = () => {
   const { user, logout } = useAuthStore();
   const navigate = useNavigate();
   const [mobileMenu, setMobileMenu] = React.useState(false);
+  const { t } = useTranslation();
 
   const handleLogout = () => {
     logout();
@@ -17,18 +20,18 @@ const Header = () => {
     <header className="bg-gradient-to-r from-green-600 to-emerald-600 text-white shadow-lg sticky top-0 z-50">
       <div className="container mx-auto flex justify-between items-center py-4 px-4">
         <Link to="/" className="flex items-center gap-2 text-2xl font-bold hover:opacity-80 transition">
-          <FaLeaf className="text-2xl" />
-          <span>🌾 FarmConnect</span>
+          <img src="/oip.png" alt="FarmConnect" className="h-8 w-8 object-contain" />
+          <span>FarmConnect</span>
         </Link>
 
         {/* Desktop Navigation */}
         <nav className="hidden md:flex gap-8 items-center">
-          <Link to="/" className="hover:text-green-100 transition">🏠 Home</Link>
+          <Link to="/" className="hover:text-green-100 transition">🏠 {t('home')}</Link>
           
           {user?.role === 'farmer' && (
             <>
               <Link to="/farmer/dashboard" className="hover:text-green-100 transition flex items-center gap-2">
-                <FaChartBar /> Dashboard
+                <FaChartBar /> {t('dashboard')}
               </Link>
             </>
           )}
@@ -36,19 +39,20 @@ const Header = () => {
           {user?.role === 'customer' && (
             <>
               <Link to="/marketplace" className="hover:text-green-100 transition flex items-center gap-2">
-                <FaShoppingCart /> Marketplace
+                <FaShoppingCart /> {t('marketplace')}
               </Link>
-              <Link to="/orders" className="hover:text-green-100 transition">📦 Orders</Link>
+              <Link to="/orders" className="hover:text-green-100 transition">📦 {t('ordersNav')}</Link>
             </>
           )}
 
           {user?.role === 'admin' && (
             <Link to="/admin/dashboard" className="hover:text-green-100 transition flex items-center gap-2">
-              <FaChartBar /> Admin Panel
+              <FaChartBar /> {t('adminPanel')}
             </Link>
           )}
 
-          <Link to="/support" className="hover:text-green-100 transition">💬 Support</Link>
+          <Link to="/support" className="hover:text-green-100 transition">💬 {t('support')}</Link>
+          <LanguageSelector />
 
           {user ? (
             <div className="flex items-center gap-4 border-l pl-8 border-green-400">
@@ -64,12 +68,12 @@ const Header = () => {
                 className="flex items-center gap-2 bg-red-600 hover:bg-red-700 px-4 py-2 rounded-lg font-semibold transition transform hover:scale-105"
               >
                 <FaSignOutAlt />
-                Logout
+                {t('logout')}
               </button>
             </div>
           ) : (
             <Link to="/login" className="bg-white text-green-600 hover:bg-green-50 px-4 py-2 rounded-lg font-semibold transition">
-              🔐 Login
+              🔐 {t('login')}
             </Link>
           )}
         </nav>
@@ -86,35 +90,36 @@ const Header = () => {
       {/* Mobile Navigation */}
       {mobileMenu && (
         <nav className="md:hidden bg-green-700 p-4 flex flex-col gap-4 animate-in fade-in">
-          <Link to="/" className="hover:text-green-100 py-2">🏠 Home</Link>
+          <Link to="/" className="hover:text-green-100 py-2">🏠 {t('home')}</Link>
           
           {user?.role === 'farmer' && (
-            <Link to="/farmer/dashboard" className="hover:text-green-100 py-2">📊 Dashboard</Link>
+            <Link to="/farmer/dashboard" className="hover:text-green-100 py-2">📊 {t('dashboard')}</Link>
           )}
 
           {user?.role === 'customer' && (
             <>
-              <Link to="/marketplace" className="hover:text-green-100 py-2">🛒 Marketplace</Link>
-              <Link to="/orders" className="hover:text-green-100 py-2">📦 Orders</Link>
+              <Link to="/marketplace" className="hover:text-green-100 py-2">🛒 {t('marketplace')}</Link>
+              <Link to="/orders" className="hover:text-green-100 py-2">📦 {t('ordersNav')}</Link>
             </>
           )}
 
           {user?.role === 'admin' && (
-            <Link to="/admin/dashboard" className="hover:text-green-100 py-2">📊 Admin Panel</Link>
+            <Link to="/admin/dashboard" className="hover:text-green-100 py-2">📊 {t('adminPanel')}</Link>
           )}
 
-          <Link to="/support" className="hover:text-green-100 py-2">💬 Support</Link>
+          <Link to="/support" className="hover:text-green-100 py-2">💬 {t('support')}</Link>
+          <LanguageSelector />
 
           {user ? (
             <button
               onClick={handleLogout}
               className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded font-semibold transition w-full"
             >
-              🚪 Logout
+              🚪 {t('logout')}
             </button>
           ) : (
             <Link to="/login" className="bg-white text-green-600 px-4 py-2 rounded font-semibold text-center transition">
-              🔐 Login
+              🔐 {t('login')}
             </Link>
           )}
         </nav>

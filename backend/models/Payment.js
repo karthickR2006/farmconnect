@@ -29,6 +29,25 @@ const paymentSchema = new mongoose.Schema({
     enum: ['initiated', 'processing', 'completed', 'failed', 'refunded'],
     default: 'initiated',
   },
+  commissionRate: {
+    type: Number,
+    default: 0,
+  },
+  platformFee: {
+    type: Number,
+    default: 0,
+  },
+  farmerPayout: {
+    type: Number,
+    default: 0,
+  },
+  payoutStatus: {
+    type: String,
+    enum: ['pending', 'processed', 'failed'],
+    default: 'pending',
+  },
+  payoutProcessedAt: Date,
+  payoutReference: String,
   transactionId: String,
   razorpayPaymentId: String,
   stripePaymentId: String,

@@ -33,6 +33,21 @@ const orderSchema = new mongoose.Schema({
     zipCode: String,
     country: String,
   },
+  customerName: {
+    type: String,
+    trim: true,
+  },
+  customerPhone: {
+    type: String,
+    trim: true,
+  },
+  deliveryDate: {
+    type: Date,
+  },
+  preferredDeliveryTime: {
+    type: String,
+    trim: true,
+  },
   totalAmount: {
     type: Number,
     required: true,
@@ -43,7 +58,7 @@ const orderSchema = new mongoose.Schema({
   },
   status: {
     type: String,
-    enum: ['pending', 'confirmed', 'processing', 'shipped', 'delivered', 'cancelled'],
+    enum: ['pending', 'preparing', 'out_for_delivery', 'delivered', 'cancelled', 'confirmed', 'processing', 'shipped'],
     default: 'pending',
   },
   paymentStatus: {
@@ -62,6 +77,12 @@ const orderSchema = new mongoose.Schema({
   notes: String,
   trackingNumber: String,
   estimatedDelivery: Date,
+  deliveryAssignment: {
+    partnerName: String,
+    partnerPhone: String,
+    vehicle: String,
+    assignedAt: Date,
+  },
   
   createdAt: {
     type: Date,
@@ -73,8 +94,8 @@ const orderSchema = new mongoose.Schema({
   },
 });
 
-// Auto-generate order number
-orderSchema.pre('save', async function (next) {
+// Auto-generate order number before validation so required check passes.
+orderSchema.pre('validate', async function (next) {
   if (!this.orderNumber) {
     const count = await mongoose.model('Order').countDocuments();
     this.orderNumber = `ORD-${Date.now()}-${count + 1}`;

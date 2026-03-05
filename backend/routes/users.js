@@ -21,26 +21,50 @@ router.get('/profile', authenticateToken, async (req, res) => {
 });
 
 // Update user profile
-router.put('/profile', authenticateToken, async (req, res) => {
-  try {
-    const { name, phone, address } = req.body;
-    const user = await User.findByIdAndUpdate(
-      req.user.id,
-      { name, phone, address, updatedAt: Date.now() },
-      { new: true, runValidators: true }
-    );
-    res.json({
-      success: true,
-      message: 'Profile updated successfully',
-      user,
-    });
-  } catch (error) {
-    res.status(500).json({
-      success: false,
-      message: error.message,
-    });
+const { check, validationResult } = require('express-validator');
+
+router.put(
+  '/profile',
+  authenticateToken,
+  // simple validation chain
+  [
+    check('name').optional().isString().trim().notEmpty(),
+    check('phone').optional().isString().trim().notEmpty(),
+    check('bankDetails.accountNumber').optional().isNumeric(),
+    check('bankDetails.ifsc').optional().isString().trim().notEmpty(),
+    check('bankDetails.bankName').optional().isString().trim().notEmpty(),
+    check('bankDetails.holderName').optional().isString().trim().notEmpty(),
+  ],
+  async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) {
+      return res.status(400).json({ success: false, errors: errors.array() });
+    }
+
+    try {
+      const { name, phone, address, bankDetails } = req.body;
+      const update = { name, phone, address, updatedAt: Date.now() };
+      if (bankDetails) {
+        update.bankDetails = bankDetails;
+      }
+      const user = await User.findByIdAndUpdate(
+        req.user.id,
+        update,
+        { new: true, runValidators: true }
+      );
+      res.json({
+        success: true,
+        message: 'Profile updated successfully',
+        user,
+      });
+    } catch (error) {
+      res.status(500).json({
+        success: false,
+        message: error.message,
+      });
+    }
   }
-});
+);
 
 // Get all farmers (for customers)
 router.get('/farmers', async (req, res) => {

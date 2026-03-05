@@ -3,7 +3,7 @@
 
 const request = require('supertest');
 const mongoose = require('mongoose');
-const app = require('../server'); // Assuming your server is exported
+const { app, initializeApp } = require('../server'); // import express app and initializer
 const Payment = require('../models/Payment');
 const Order = require('../models/Order');
 const User = require('../models/User');
@@ -14,7 +14,11 @@ describe('UPI Payment Integration Tests', () => {
   let orderId;
   let paymentId;
 
+  let testProduct;
+
   beforeAll(async () => {
+    // initialize server & database (only once)
+    await initializeApp();
     // Setup: Create test user and get auth token
     const user = await User.create({
       name: 'Test Customer',
@@ -26,6 +30,51 @@ describe('UPI Payment Integration Tests', () => {
 
     // Mock auth token (implement based on your auth system)
     authToken = 'test-token-' + userId;
+
+    // create a product to use in orders
+    const Product = require('../models/Product');
+    testProduct = await Product.create({
+      name: 'Test Product',
+      description: 'Just for tests',
+      category: 'vegetables',
+      price: 100,
+      stock: 100,
+      unit: 'kg',
+      farmer: userId,
+    });
+  });
+
+  describe('API Order Creation', () => {
+    test('Should create order via endpoint', async () => {
+      const orderPayload = {
+        items: [
+          {
+            productId: testProduct._id.toString(),
+            quantity: 2,
+            price: 100,
+          },
+        ],
+        deliveryAddress: {
+          street: '123 Test St',
+          city: 'Test City',
+          state: 'Test State',
+          zipCode: '12345',
+        },
+        totalAmount: 200,
+        paymentMethod: 'upi',
+      };
+
+      const res = await request(app)
+        .post('/api/orders')
+        .set('Authorization', `Bearer ${authToken}`)
+        .send(orderPayload);
+
+      expect(res.status).toBe(201);
+      expect(res.body.success).toBe(true);
+      expect(res.body.order).toBeDefined();
+      expect(res.body.order.items.length).toBe(1);
+      expect(res.body.order.totalAmount).toBe(200);
+    });
   });
 
   describe('POST /api/payments/razorpay/initiate', () => {
@@ -284,11 +333,50 @@ describe('UPI Payment Integration Tests', () => {
     });
   });
 
+  describe('Support Ticket API', () => {
+    test('Should create a support ticket', async () => {
+      const ticketPayload = {
+        name: 'Test User',
+        email: 'test@user.com',
+        subject: 'Need help',
+        message: 'This is a test issue',
+      };
+
+      const response = await request(app)
+        .post('/api/support')
+        .send(ticketPayload);
+
+      expect(response.status).toBe(200);
+      expect(response.body.success).toBe(true);
+      expect(response.body.ticket).toBeDefined();
+      expect(response.body.ticket.email).toBe(ticketPayload.email);
+
+      // verify ticket saved in database
+      const SupportTicket = require('../models/SupportTicket');
+      const saved = await SupportTicket.findById(response.body.ticket._id);
+      expect(saved).not.toBeNull();
+      expect(saved.subject).toBe(ticketPayload.subject);
+    });
+
+    test('Should return error when fields missing', async () => {
+      const response = await request(app)
+        .post('/api/support')
+        .send({ name: '', email: '', subject: '', message: '' });
+      expect(response.status).toBe(400);
+      expect(response.body.success).toBe(false);
+      expect(response.body.message).toMatch(/required/);
+    });
+  });
+
   afterAll(async () => {
     // Cleanup
     await User.deleteMany({ email: 'upi.test@example.com' });
     await Order.deleteMany({ customer: userId });
     await Payment.deleteMany({ customer: userId });
+    const SupportTicket = require('../models/SupportTicket');
+    await SupportTicket.deleteMany({ email: 'test@user.com' });
+    const Product = require('../models/Product');
+    await Product.deleteMany({ name: 'Test Product' });
     await mongoose.disconnect();
   });
 });

@@ -2,10 +2,12 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FaLeaf, FaShoppingCart, FaChartBar } from 'react-icons/fa';
 import useAuthStore from '../store/authStore';
+import useTranslation from '../hooks/useTranslation';
 
 const Home = () => {
   const navigate = useNavigate();
   const { user } = useAuthStore();
+  const { t } = useTranslation();
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-green-50 to-green-100">
@@ -17,11 +19,10 @@ const Home = () => {
             FarmConnect
           </h1>
           <p className="text-2xl text-gray-700 mb-8">
-            Connecting Farmers and Customers Directly
+            {t('heroTagline')}
           </p>
           <p className="text-lg text-gray-600 mb-8 max-w-2xl mx-auto">
-            Fresh produce from local farmers delivered to your doorstep. 
-            Support sustainable agriculture while enjoying quality products.
+            {t('heroSub')}
           </p>
 
           {!user ? (
@@ -30,13 +31,13 @@ const Home = () => {
                 onClick={() => navigate('/login')}
                 className="btn-primary text-lg"
               >
-                Login
+                {t('login')}
               </button>
               <button
                 onClick={() => navigate('/register')}
                 className="btn-secondary text-lg"
               >
-                Register
+                {t('register')}
               </button>
             </div>
           ) : (
@@ -46,7 +47,7 @@ const Home = () => {
                   onClick={() => navigate('/farmer/dashboard')}
                   className="btn-primary text-lg"
                 >
-                  Go to Farmer Dashboard
+                  {t('goToDashboard')}
                 </button>
               )}
               {user.role === 'customer' && (
@@ -54,7 +55,7 @@ const Home = () => {
                   onClick={() => navigate('/customer/marketplace')}
                   className="btn-primary text-lg"
                 >
-                  Go to Marketplace
+                  {t('goToMarketplace')}
                 </button>
               )}
               {user.role === 'admin' && (
@@ -62,7 +63,7 @@ const Home = () => {
                   onClick={() => navigate('/admin/dashboard')}
                   className="btn-primary text-lg"
                 >
-                  Go to Admin Dashboard
+                  {t('goToAdmin')}
                 </button>
               )}
             </div>
@@ -74,34 +75,31 @@ const Home = () => {
       <section className="bg-white py-20">
         <div className="container">
           <h2 className="text-4xl font-bold text-center mb-12 text-green-600">
-            How It Works
+            {t('howItWorks')}
           </h2>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
             <div className="card text-center">
               <FaLeaf className="text-5xl text-green-600 mx-auto mb-4" />
-              <h3 className="text-2xl font-bold mb-4">For Farmers</h3>
+              <h3 className="text-2xl font-bold mb-4">{t('forFarmers')}</h3>
               <p className="text-gray-600">
-                List your products, manage orders, and reach customers directly.
-                Increase your income with transparent pricing.
+                {t('featureDescFarmers')}
               </p>
             </div>
 
             <div className="card text-center">
               <FaShoppingCart className="text-5xl text-green-600 mx-auto mb-4" />
-              <h3 className="text-2xl font-bold mb-4">For Customers</h3>
+              <h3 className="text-2xl font-bold mb-4">{t('forCustomers')}</h3>
               <p className="text-gray-600">
-                Browse fresh produce from local farmers, place orders, and get
-                delivery tracking. Quality guaranteed!
+                {t('featureDescCustomers')}
               </p>
             </div>
 
             <div className="card text-center">
               <FaChartBar className="text-5xl text-green-600 mx-auto mb-4" />
-              <h3 className="text-2xl font-bold mb-4">For Admin</h3>
+              <h3 className="text-2xl font-bold mb-4">{t('forAdmin')}</h3>
               <p className="text-gray-600">
-                Monitor the platform, manage users, view analytics, and ensure
-                smooth operations for all users.
+                {t('featureDescAdmin')}
               </p>
             </div>
           </div>
@@ -111,49 +109,49 @@ const Home = () => {
       {/* Features List */}
       <section className="container py-20">
         <h2 className="text-4xl font-bold text-center mb-12 text-green-600">
-          Platform Features
+          {t('platformFeatures')}
         </h2>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
           <div>
-            <h3 className="text-2xl font-bold mb-4">🔐 Role-Based Access</h3>
+            <h3 className="text-2xl font-bold mb-4">{t('featureRoleBased')}</h3>
             <p className="text-gray-700">
-              Separate dashboards for Farmers, Customers, and Admins with secure login.
+              {t('featureDescRoleBased')}
             </p>
           </div>
 
           <div>
-            <h3 className="text-2xl font-bold mb-4">📱 Web-Based Platform</h3>
+            <h3 className="text-2xl font-bold mb-4">{t('featureWebPlatform')}</h3>
             <p className="text-gray-700">
-              Fully responsive design. Access from any device, anywhere.
+              {t('featureDescWebPlatform')}
             </p>
           </div>
 
           <div>
-            <h3 className="text-2xl font-bold mb-4">💳 Multiple Payment Options</h3>
+            <h3 className="text-2xl font-bold mb-4">{t('featurePaymentOptions')}</h3>
             <p className="text-gray-700">
-              Support for UPI, Card, Wallet, and Cash on Delivery.
+              {t('featureDescPaymentOptions')}
             </p>
           </div>
 
           <div>
-            <h3 className="text-2xl font-bold mb-4">📍 Location Tracking</h3>
+            <h3 className="text-2xl font-bold mb-4">{t('featureLocationTracking')}</h3>
             <p className="text-gray-700">
-              Real-time delivery tracking and farmer location discovery.
+              {t('featureDescLocationTracking')}
             </p>
           </div>
 
           <div>
-            <h3 className="text-2xl font-bold mb-4">🛒 Easy Ordering</h3>
+            <h3 className="text-2xl font-bold mb-4">{t('featureEasyOrdering')}</h3>
             <p className="text-gray-700">
-              Browse products, add to cart, and checkout in minutes.
+              {t('featureDescEasyOrdering')}
             </p>
           </div>
 
           <div>
-            <h3 className="text-2xl font-bold mb-4">📊 Analytics & Reports</h3>
+            <h3 className="text-2xl font-bold mb-4">{t('featureAnalyticsReports')}</h3>
             <p className="text-gray-700">
-              Dashboard with sales reports, user metrics, and order statistics.
+              {t('featureDescAnalyticsReports')}
             </p>
           </div>
         </div>

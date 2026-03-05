@@ -1,6 +1,7 @@
 const express = require('express');
 const Order = require('../models/Order');
 const Product = require('../models/Product');
+const User = require('../models/User');
 const { authenticateToken, authorizeRole } = require('../middleware/auth');
 
 const router = express.Router();
@@ -8,12 +9,40 @@ const router = express.Router();
 // Create order
 router.post('/', authenticateToken, authorizeRole('customer'), async (req, res) => {
   try {
-    const { items, deliveryAddress, paymentMethod, totalAmount: clientTotal } = req.body;
+    const {
+      items,
+      deliveryAddress,
+      paymentMethod,
+      totalAmount: clientTotal,
+      customerName,
+      customerPhone,
+      deliveryDate,
+      preferredDeliveryTime,
+    } = req.body;
 
     if (!items || items.length === 0 || !deliveryAddress) {
       return res.status(400).json({
         success: false,
         message: 'Please provide items and delivery address',
+      });
+    }
+
+    const customerProfile = await User.findById(req.user.id).select('name phone');
+    const resolvedCustomerName = (customerName || customerProfile?.name || '').trim();
+    const resolvedCustomerPhone = (customerPhone || customerProfile?.phone || '').trim();
+
+    if (!resolvedCustomerName || !resolvedCustomerPhone || !preferredDeliveryTime || !deliveryDate) {
+      return res.status(400).json({
+        success: false,
+        message: 'Customer name, phone, delivery date and preferred delivery time are required',
+      });
+    }
+
+    const parsedDeliveryDate = new Date(deliveryDate);
+    if (Number.isNaN(parsedDeliveryDate.getTime())) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid delivery date',
       });
     }
 
@@ -59,6 +88,10 @@ router.post('/', authenticateToken, authorizeRole('customer'), async (req, res) 
       customer: req.user.id,
       items: orderItems,
       deliveryAddress,
+      customerName: resolvedCustomerName,
+      customerPhone: resolvedCustomerPhone,
+      deliveryDate: parsedDeliveryDate,
+      preferredDeliveryTime,
       totalAmount,
       paymentMethod: paymentMethod || 'cod',
       status: 'pending',
@@ -82,7 +115,7 @@ router.get('/customer/my-orders', authenticateToken, authorizeRole('customer'), 
   try {
     const orders = await Order.find({ customer: req.user.id })
       .populate('items.product')
-      .populate('items.farmer', 'name farmName')
+      .populate('items.farmer', 'name farmName phone')
       .sort({ createdAt: -1 });
 
     res.json({
@@ -149,11 +182,49 @@ router.put('/:id/status', authenticateToken, authorizeRole('farmer', 'admin'), a
   try {
     const { status } = req.body;
 
-    const order = await Order.findByIdAndUpdate(
-      req.params.id,
-      { status, updatedAt: Date.now() },
-      { new: true }
-    );
+    const normalizedStatus = String(status || '').toLowerCase();
+    const allowedStatuses = ['pending', 'preparing', 'out_for_delivery', 'delivered', 'cancelled'];
+    if (!allowedStatuses.includes(normalizedStatus)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Invalid order status',
+      });
+    }
+
+    const order = await Order.findById(req.params.id);
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        message: 'Order not found',
+      });
+    }
+
+    if (req.user.role === 'farmer') {
+      const farmerOwnsAnyItem = Array.isArray(order.items)
+        ? order.items.some((item) => String(item.farmer) === String(req.user.id))
+        : false;
+
+      if (!farmerOwnsAnyItem) {
+        return res.status(403).json({
+          success: false,
+          message: 'Not authorized to update this order',
+        });
+      }
+
+      const currentStatus = String(order.status || '').toLowerCase();
+      const isConfirmAction = currentStatus === 'pending' && normalizedStatus === 'preparing';
+
+      if (!isConfirmAction) {
+        return res.status(400).json({
+          success: false,
+          message: 'Farmers can only confirm pending orders',
+        });
+      }
+    }
+
+    order.status = normalizedStatus;
+    order.updatedAt = Date.now();
+    await order.save();
 
     res.json({
       success: true,

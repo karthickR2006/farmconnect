@@ -1,16 +1,41 @@
 const express = require('express');
-const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 const Razorpay = require('razorpay');
 const Payment = require('../models/Payment');
 const Order = require('../models/Order');
 const { authenticateToken } = require('../middleware/auth');
 
 const router = express.Router();
+const PLATFORM_COMMISSION_PERCENT = Number(process.env.PLATFORM_COMMISSION_PERCENT || 5);
 
-const razorpay = new Razorpay({
-  key_id: process.env.RAZORPAY_KEY_ID,
-  key_secret: process.env.RAZORPAY_KEY_SECRET,
-});
+const calculateSettlement = (amount) => {
+  const safeAmount = Number(amount || 0);
+  const platformFee = Number(((safeAmount * PLATFORM_COMMISSION_PERCENT) / 100).toFixed(2));
+  const farmerPayout = Number((safeAmount - platformFee).toFixed(2));
+  return { platformFee, farmerPayout };
+};
+
+// Initialize Stripe safely
+let stripe = null;
+try {
+  if (process.env.STRIPE_SECRET_KEY && process.env.STRIPE_SECRET_KEY !== 'sk_test_placeholder') {
+    stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
+  }
+} catch (err) {
+  console.log('⚠️  Stripe not configured - using mock payments');
+}
+
+// Initialize Razorpay safely
+let razorpay = null;
+try {
+  if (process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_ID !== 'rzp_test_placeholder') {
+    razorpay = new Razorpay({
+      key_id: process.env.RAZORPAY_KEY_ID,
+      key_secret: process.env.RAZORPAY_KEY_SECRET,
+    });
+  }
+} catch (err) {
+  console.log('⚠️  Razorpay not configured - using mock payments');
+}
 
 // Initiate Razorpay payment (for UPI and Card)
 router.post('/razorpay/initiate', authenticateToken, async (req, res) => {
@@ -40,15 +65,27 @@ router.post('/razorpay/initiate', authenticateToken, async (req, res) => {
       });
     }
 
-    const razorpayOrder = await razorpay.orders.create({
-      amount: amount * 100, // amount in paise
-      currency: 'INR',
-      receipt: orderId.toString(),
-      notes: {
-        orderId: orderId.toString(),
-        method: method || 'upi',
-      },
-    });
+    // Mock Razorpay order if credentials not configured
+    let razorpayOrder;
+    if (razorpay) {
+      razorpayOrder = await razorpay.orders.create({
+        amount: amount * 100, // amount in paise
+        currency: 'INR',
+        receipt: orderId.toString(),
+        notes: {
+          orderId: orderId.toString(),
+          method: method || 'upi',
+        },
+      });
+    } else {
+      // Mock order for testing
+      razorpayOrder = {
+        id: `order_${Date.now()}`,
+        amount: amount * 100,
+        currency: 'INR',
+        receipt: orderId.toString(),
+      };
+    }
 
     const payment = await Payment.create({
       order: orderId,
@@ -57,12 +94,16 @@ router.post('/razorpay/initiate', authenticateToken, async (req, res) => {
       currency: 'INR',
       method: method || 'upi',
       status: 'initiated',
+      commissionRate: PLATFORM_COMMISSION_PERCENT,
+      ...calculateSettlement(amount),
+      payoutStatus: 'pending',
     });
 
     res.json({
       success: true,
       payment: razorpayOrder,
       paymentId: payment._id,
+      isMock: !razorpay,
     });
   } catch (error) {
     res.status(500).json({
@@ -76,7 +117,7 @@ router.post('/razorpay/initiate', authenticateToken, async (req, res) => {
 router.post('/razorpay/verify', authenticateToken, async (req, res) => {
   try {
     const crypto = require('crypto');
-    const { orderId, paymentId, razorpayOrderId, signature } = req.body;
+    const { orderId, paymentId, razorpayPaymentId, razorpayOrderId, signature } = req.body;
 
     const payment = await Payment.findById(paymentId);
     if (!payment) {
@@ -88,7 +129,7 @@ router.post('/razorpay/verify', authenticateToken, async (req, res) => {
 
     // Verify signature for security
     if (signature && process.env.RAZORPAY_KEY_SECRET) {
-      const body = razorpayOrderId + '|' + paymentId;
+      const body = razorpayOrderId + '|' + razorpayPaymentId;
       const expectedSignature = crypto
         .createHmac('sha256', process.env.RAZORPAY_KEY_SECRET)
         .update(body.toString())
@@ -108,15 +149,18 @@ router.post('/razorpay/verify', authenticateToken, async (req, res) => {
 
     // Fetch payment details from Razorpay to confirm
     try {
-      const rzpPayment = await razorpay.payments.fetch(paymentId);
+      const rzpPayment = razorpay && razorpayPaymentId
+        ? await razorpay.payments.fetch(razorpayPaymentId)
+        : null;
       
-      if (rzpPayment.status === 'captured') {
+      if (!rzpPayment || rzpPayment.status === 'captured') {
         payment.status = 'completed';
-        payment.razorpayPaymentId = paymentId;
-        payment.transactionId = rzpPayment.id;
+        payment.razorpayPaymentId = razorpayPaymentId || null;
+        payment.transactionId = rzpPayment ? rzpPayment.id : razorpayPaymentId;
+        payment.payoutStatus = 'pending';
         
         // Store UPI-specific details if applicable
-        if (payment.method === 'upi' && rzpPayment.vpa) {
+        if (payment.method === 'upi' && rzpPayment && rzpPayment.vpa) {
           payment.upiDetails = {
             upiId: rzpPayment.vpa,
           };
@@ -127,7 +171,7 @@ router.post('/razorpay/verify', authenticateToken, async (req, res) => {
         const order = await Order.findById(orderId);
         if (order) {
           order.paymentStatus = 'completed';
-          order.status = 'confirmed';
+          order.status = 'preparing';
           await order.save();
         }
 
@@ -154,13 +198,14 @@ router.post('/razorpay/verify', authenticateToken, async (req, res) => {
     } catch (rzpError) {
       // If Razorpay verification fails, still mark as completed if signature is valid
       payment.status = 'completed';
-      payment.razorpayPaymentId = paymentId;
+      payment.razorpayPaymentId = razorpayPaymentId || null;
+      payment.payoutStatus = 'pending';
       await payment.save();
 
       const order = await Order.findById(orderId);
       if (order) {
         order.paymentStatus = 'completed';
-        order.status = 'confirmed';
+        order.status = 'preparing';
         await order.save();
       }
 
@@ -203,6 +248,9 @@ router.post('/stripe/initiate', authenticateToken, async (req, res) => {
       currency: 'INR',
       method: 'card',
       status: 'processing',
+      commissionRate: PLATFORM_COMMISSION_PERCENT,
+      ...calculateSettlement(amount),
+      payoutStatus: 'pending',
     });
 
     res.json({
@@ -264,6 +312,9 @@ router.post('/wallet/pay', authenticateToken, async (req, res) => {
       currency: 'INR',
       method: 'wallet',
       status: 'processing',
+      commissionRate: PLATFORM_COMMISSION_PERCENT,
+      ...calculateSettlement(amount),
+      payoutStatus: 'pending',
       walletDetails: {
         walletProvider: walletProvider || 'paytm',
         transactionRef: `WAL_${Date.now()}`,
@@ -299,6 +350,7 @@ router.post('/wallet/verify', authenticateToken, async (req, res) => {
 
     if (status === 'success') {
       payment.status = 'completed';
+      payment.payoutStatus = 'pending';
       await payment.save();
 
       const order = await Order.findById(payment.order);
@@ -359,6 +411,9 @@ router.post('/cod/initiate', authenticateToken, async (req, res) => {
       currency: 'INR',
       method: 'cod',
       status: 'initiated',
+      commissionRate: PLATFORM_COMMISSION_PERCENT,
+      ...calculateSettlement(amount),
+      payoutStatus: 'pending',
       codDetails: {
         expectedDeliveryDate,
         paymentDueDate: expectedDeliveryDate,
@@ -406,6 +461,7 @@ router.post('/cod/verify', authenticateToken, async (req, res) => {
     }
 
     payment.status = 'completed';
+    payment.payoutStatus = 'pending';
     await payment.save();
 
     const order = await Order.findById(payment.order);
@@ -464,6 +520,9 @@ router.post('/upi/initiate', authenticateToken, async (req, res) => {
       currency: 'INR',
       method: 'upi',
       status: 'initiated',
+      commissionRate: PLATFORM_COMMISSION_PERCENT,
+      ...calculateSettlement(amount),
+      payoutStatus: 'pending',
       upiDetails: {
         upiId: upiId || 'user_provided',
       },

@@ -66,9 +66,9 @@ router.post('/register', async (req, res) => {
 // Login
 router.post('/login', async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password, role } = req.body; // optional role sent by client
 
-    console.log(`📝 Login attempt: ${email}`);
+    console.log(`📝 Login attempt: ${email} (as role: ${role || 'none'})`);
 
     if (!email || !password) {
       return res.status(400).json({
@@ -85,6 +85,12 @@ router.post('/login', async (req, res) => {
         success: false,
         message: 'Invalid credentials',
       });
+    }
+
+    // enforce role if provided by client
+    if (role && user.role !== role) {
+      console.log(`❌ Role mismatch for: ${email} (expected ${role} got ${user.role})`);
+      return res.status(403).json({ success: false, message: 'User not registered as this type' });
     }
 
     console.log(`✅ User found: ${email}`);

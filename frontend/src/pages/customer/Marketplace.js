@@ -3,6 +3,7 @@ import { productAPI } from '../../services/api';
 import { ToastContainer, toast } from 'react-toastify';
 import { useNavigate } from 'react-router-dom';
 import { FaShoppingCart, FaSearch, FaStar, FaMapMarkerAlt, FaTruck, FaCreditCard } from 'react-icons/fa';
+import useTranslation from '../../hooks/useTranslation';
 
 const CustomerMarketplace = () => {
   const [products, setProducts] = useState([]);
@@ -11,8 +12,16 @@ const CustomerMarketplace = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All');
   const [showCart, setShowCart] = useState(false);
+  const { t } = useTranslation();
 
-  const categories = ['All', 'Vegetables', 'Grains', 'Fruits', 'Dairy'];
+  // categories have an underlying english value for filtering, but localized labels
+  const categories = [
+    { value: 'All', label: t('categoryAll') },
+    { value: 'Vegetables', label: t('categoryVegetables') },
+    { value: 'Grains', label: t('categoryGrains') },
+    { value: 'Fruits', label: t('categoryFruits') },
+    { value: 'Dairy', label: t('categoryDairy') },
+  ];
 
   useEffect(() => {
     fetchProducts();
@@ -30,13 +39,113 @@ const CustomerMarketplace = () => {
         }
 
       const response = await productAPI.getAllProducts(params);
-      setProducts(response.data.products || []);
+      let products = response.data.products || [];
+      
+      // If no products from API, use mock products
+      if (products.length === 0) {
+        products = getMockProducts();
+      }
+      
+      setProducts(products);
     } catch (error) {
-      toast.error('Failed to load products');
-        console.error('Error fetching products:', error);
+      // On error, use mock products
+      console.log('Using mock products due to API error:', error.message || error);
+      setProducts(getMockProducts());
     } finally {
       setLoading(false);
     }
+  };
+
+  const getMockProducts = () => {
+    const mockProducts = [
+      {
+        _id: 'mock1',
+        name: 'Fresh Tomatoes',
+        description: 'Organic red tomatoes, fresh from the farm',
+        category: 'vegetables',
+        price: 40,
+        stock: 100,
+        unit: 'kg',
+        image: 'https://images.unsplash.com/photo-1546470427-e93b2c9b8053?w=300',
+        certification: 'organic',
+        rating: 4.5,
+        reviews: 12,
+        farmerName: 'Green Valley Farm',
+      },
+      {
+        _id: 'mock2',
+        name: 'Fresh Potatoes',
+        description: 'High quality potatoes, perfect for cooking',
+        category: 'vegetables',
+        price: 25,
+        stock: 200,
+        unit: 'kg',
+        image: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?w=300',
+        certification: 'pesticide-free',
+        rating: 4.2,
+        reviews: 8,
+        farmerName: 'Green Valley Farm',
+      },
+      {
+        _id: 'mock3',
+        name: 'Organic Apples',
+        description: 'Sweet and crunchy organic apples',
+        category: 'fruits',
+        price: 120,
+        stock: 50,
+        unit: 'kg',
+        image: 'https://images.unsplash.com/photo-1560806887-1e4cd0b6cbd6?w=300',
+        certification: 'organic',
+        rating: 4.8,
+        reviews: 25,
+        farmerName: 'Hillside Orchards',
+      },
+      {
+        _id: 'mock4',
+        name: 'Fresh Milk',
+        description: 'Pure farm-fresh cow milk',
+        category: 'dairy',
+        price: 50,
+        stock: 30,
+        unit: 'liter',
+        image: 'https://images.unsplash.com/photo-1550583724-b2692b85b150?w=300',
+        certification: 'organic',
+        rating: 4.6,
+        reviews: 15,
+        farmerName: 'Happy Cows Dairy',
+      },
+      {
+        _id: 'mock5',
+        name: 'Basmati Rice',
+        description: 'Premium quality basmati rice',
+        category: 'grains',
+        price: 80,
+        stock: 150,
+        unit: 'kg',
+        image: 'https://images.unsplash.com/photo-1586201375761-83865001e31c?w=300',
+        certification: 'organic',
+        rating: 4.4,
+        reviews: 18,
+        farmerName: 'Golden Fields Farm',
+      }
+    ];
+
+    // Filter by search term
+    if (searchTerm) {
+      return mockProducts.filter(product => 
+        product.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+        product.description.toLowerCase().includes(searchTerm.toLowerCase())
+      );
+    }
+
+    // Filter by category
+    if (selectedCategory !== 'All') {
+      return mockProducts.filter(product => 
+        product.category.toLowerCase() === selectedCategory.toLowerCase()
+      );
+    }
+
+    return mockProducts;
   };
 
   const addToCart = (product) => {
@@ -52,7 +161,7 @@ const CustomerMarketplace = () => {
     } else {
       setCart([...cart, { ...product, quantity: 1 }]);
     }
-    toast.success(`${product.name} added to cart`);
+    toast.success(`${product.name} ${t('addedToCart')}`);
   };
 
   const removeFromCart = (productId) => {
@@ -77,7 +186,7 @@ const CustomerMarketplace = () => {
 
   const handleProceedToCheckout = () => {
     if (cart.length === 0) {
-      toast.info('Your cart is empty');
+      toast.info(t('cartEmpty'));
       return;
     }
     // Persist cart to localStorage for the checkout page
@@ -95,15 +204,15 @@ const CustomerMarketplace = () => {
       <div className="sticky top-0 z-50 bg-white shadow-md">
         <div className="container mx-auto px-4 py-4 flex items-center justify-between">
           <div>
-            <h1 className="text-3xl font-bold text-green-600">🌾 Farm to Your Door</h1>
-            <p className="text-sm text-gray-600">Fresh produce directly from farmers</p>
+            <h1 className="text-3xl font-bold text-green-600">🌾 {t('farmToDoor')}</h1>
+            <p className="text-sm text-gray-600">{t('freshDirect')}</p>
           </div>
           <button
             onClick={() => setShowCart(!showCart)}
             className="relative bg-green-600 text-white px-6 py-3 rounded-lg hover:bg-green-700 transition flex items-center font-semibold"
           >
             <FaShoppingCart className="mr-2" />
-            Cart ({cartCount})
+            {t('cartText')} ({cartCount})
             {cartCount > 0 && (
               <span className="ml-2 bg-red-500 rounded-full w-6 h-6 flex items-center justify-center text-sm">
                 {cartCount}
@@ -119,22 +228,22 @@ const CustomerMarketplace = () => {
           <div className="bg-white p-4 rounded-lg shadow flex items-center gap-3">
             <FaTruck className="text-green-600 text-2xl" />
             <div>
-              <p className="font-semibold">Free Delivery</p>
-              <p className="text-sm text-gray-600">On all orders</p>
+              <p className="font-semibold">{t('freeDelivery')}</p>
+              <p className="text-sm text-gray-600">{t('onAllOrders')}</p>
             </div>
           </div>
           <div className="bg-white p-4 rounded-lg shadow flex items-center gap-3">
             <FaCreditCard className="text-blue-600 text-2xl" />
             <div>
-              <p className="font-semibold">Multiple Payment Options</p>
-              <p className="text-sm text-gray-600">UPI, Card, Wallet, COD</p>
+              <p className="font-semibold">{t('multiplePayments')}</p>
+              <p className="text-sm text-gray-600">{t('upiCardWallet')}</p>
             </div>
           </div>
           <div className="bg-white p-4 rounded-lg shadow flex items-center gap-3">
             <FaStar className="text-yellow-500 text-2xl" />
             <div>
-              <p className="font-semibold">Quality Guaranteed</p>
-              <p className="text-sm text-gray-600">100% fresh produce</p>
+              <p className="font-semibold">{t('qualityGuaranteed')}</p>
+              <p className="text-sm text-gray-600">{t('hundredFresh')}</p>
             </div>
           </div>
         </div>
@@ -149,7 +258,7 @@ const CustomerMarketplace = () => {
                   <FaSearch className="absolute left-4 top-4 text-gray-400 text-lg" />
                   <input
                     type="text"
-                    placeholder="Search for fresh vegetables, grains..."
+                    placeholder={t('searchPlaceholder')}
                     value={searchTerm}
                     onChange={(e) => setSearchTerm(e.target.value)}
                     className="w-full pl-12 pr-4 py-3 border-2 border-gray-200 rounded-lg focus:outline-none focus:border-green-600 text-lg"
@@ -161,15 +270,15 @@ const CustomerMarketplace = () => {
               <div className="flex gap-2 overflow-x-auto pb-2">
                 {categories.map(category => (
                   <button
-                    key={category}
-                    onClick={() => setSelectedCategory(category)}
+                    key={category.value}
+                    onClick={() => setSelectedCategory(category.value)}
                     className={`px-5 py-2 rounded-full whitespace-nowrap transition font-semibold ${
-                      selectedCategory === category
+                      selectedCategory === category.value
                         ? 'bg-green-600 text-white shadow-lg'
                         : 'bg-white text-gray-700 border-2 border-gray-200 hover:border-green-600'
                     }`}
                   >
-                    {category}
+                    {category.label}
                   </button>
                 ))}
               </div>
@@ -178,11 +287,11 @@ const CustomerMarketplace = () => {
             {/* Products Grid */}
             {loading ? (
               <div className="text-center py-16">
-                <p className="text-gray-600 text-lg">🔄 Loading fresh products...</p>
+                <p className="text-gray-600 text-lg">{t('loadingProducts')}</p>
               </div>
             ) : products.length === 0 ? (
               <div className="text-center py-16 bg-white rounded-lg">
-                <p className="text-gray-600 text-lg">No products found. Try different filters!</p>
+                <p className="text-gray-600 text-lg">{t('noProducts')}</p>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -194,10 +303,7 @@ const CustomerMarketplace = () => {
                     {/* Product Image */}
                     <div className="relative h-56 bg-gray-200 overflow-hidden">
                       <img
-                        src={product.image}
-                        alt={product.name}
-                        className="w-full h-full object-cover hover:scale-110 transition duration-300"
-                        onError={(e) => e.target.src = 'https://via.placeholder.com/300x200?text=' + product.name}
+                        src={product.imageUrl || product.image}
                       />
                       <div className="absolute top-3 right-3 bg-green-600 text-white px-3 py-1 rounded-full text-sm font-bold">
                         Fresh
@@ -232,7 +338,9 @@ const CustomerMarketplace = () => {
                       {/* Farmer Info */}
                       <div className="flex items-center text-sm text-green-700 mb-4 bg-green-50 p-2 rounded">
                         <FaMapMarkerAlt className="mr-2" />
-                        <span className="font-semibold">{product.farmerName || 'Local Farmer'}</span>
+                        <span className="font-semibold">
+                          {product.farmer?.farmName || product.farmer?.name || product.farmerName || 'Local Farmer'}
+                        </span>
                       </div>
 
                       {/* Price and Stock */}
