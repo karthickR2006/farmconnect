@@ -14,6 +14,76 @@ const calculateSettlement = (amount) => {
   return { platformFee, farmerPayout };
 };
 
+const toMoney = (value) => Number((Number(value || 0)).toFixed(2));
+
+const buildSettlementPayload = (order, amount) => {
+  const baseAmount = toMoney(amount || order?.totalAmount || 0);
+  const byFarmer = new Map();
+
+  (order?.items || []).forEach((item) => {
+    const farmerId = String(item?.farmer || '');
+    if (!farmerId) return;
+
+    const itemSubtotal = toMoney(
+      item?.subtotal || (Number(item?.price || 0) * Number(item?.quantity || 0))
+    );
+    byFarmer.set(farmerId, toMoney((byFarmer.get(farmerId) || 0) + itemSubtotal));
+  });
+
+  const grossTotal = toMoney(
+    Array.from(byFarmer.values()).reduce((sum, value) => sum + value, 0)
+  );
+
+  if (grossTotal <= 0 || byFarmer.size === 0) {
+    return {
+      commissionRate: PLATFORM_COMMISSION_PERCENT,
+      ...calculateSettlement(baseAmount),
+      payoutStatus: 'pending',
+      farmerAllocations: [],
+    };
+  }
+
+  const platformFeeTotal = toMoney((baseAmount * PLATFORM_COMMISSION_PERCENT) / 100);
+  const farmers = Array.from(byFarmer.entries());
+  let allocatedGross = 0;
+  let allocatedFee = 0;
+
+  const farmerAllocations = farmers.map(([farmerId, farmerGross], index) => {
+    const isLast = index === farmers.length - 1;
+    const ratio = farmerGross / grossTotal;
+
+    const grossAmount = isLast
+      ? toMoney(baseAmount - allocatedGross)
+      : toMoney(baseAmount * ratio);
+
+    const platformFee = isLast
+      ? toMoney(platformFeeTotal - allocatedFee)
+      : toMoney(platformFeeTotal * ratio);
+
+    allocatedGross = toMoney(allocatedGross + grossAmount);
+    allocatedFee = toMoney(allocatedFee + platformFee);
+
+    return {
+      farmer: farmerId,
+      grossAmount,
+      platformFee,
+      payoutAmount: toMoney(grossAmount - platformFee),
+    };
+  });
+
+  const farmerPayout = toMoney(
+    farmerAllocations.reduce((sum, item) => sum + item.payoutAmount, 0)
+  );
+
+  return {
+    commissionRate: PLATFORM_COMMISSION_PERCENT,
+    platformFee: platformFeeTotal,
+    farmerPayout,
+    payoutStatus: 'pending',
+    farmerAllocations,
+  };
+};
+
 // Initialize Stripe safely
 let stripe = null;
 try {
@@ -94,9 +164,7 @@ router.post('/razorpay/initiate', authenticateToken, async (req, res) => {
       currency: 'INR',
       method: method || 'upi',
       status: 'initiated',
-      commissionRate: PLATFORM_COMMISSION_PERCENT,
-      ...calculateSettlement(amount),
-      payoutStatus: 'pending',
+      ...buildSettlementPayload(order, amount),
     });
 
     res.json({
@@ -235,11 +303,16 @@ router.post('/stripe/initiate', authenticateToken, async (req, res) => {
       });
     }
 
-    const paymentIntent = await stripe.paymentIntents.create({
-      amount: amount * 100, // amount in cents
-      currency: 'inr',
-      metadata: { orderId: orderId.toString() },
-    });
+    const paymentIntent = stripe
+      ? await stripe.paymentIntents.create({
+          amount: amount * 100, // amount in cents
+          currency: 'inr',
+          metadata: { orderId: orderId.toString() },
+        })
+      : {
+          id: `pi_mock_${Date.now()}`,
+          client_secret: `pi_mock_${Date.now()}_secret`,
+        };
 
     const payment = await Payment.create({
       order: orderId,
@@ -248,15 +321,108 @@ router.post('/stripe/initiate', authenticateToken, async (req, res) => {
       currency: 'INR',
       method: 'card',
       status: 'processing',
-      commissionRate: PLATFORM_COMMISSION_PERCENT,
-      ...calculateSettlement(amount),
-      payoutStatus: 'pending',
+      ...buildSettlementPayload(order, amount),
     });
 
     res.json({
       success: true,
       clientSecret: paymentIntent.client_secret,
       paymentId: payment._id,
+      isMock: !stripe,
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+});
+
+// Verify Stripe payment intent and finalize order state
+router.post('/stripe/verify', authenticateToken, async (req, res) => {
+  try {
+    const { orderId, paymentId, paymentIntentId } = req.body;
+
+    if (!orderId || !paymentId) {
+      return res.status(400).json({
+        success: false,
+        message: 'Order ID and payment ID required',
+      });
+    }
+
+    const payment = await Payment.findById(paymentId);
+    if (!payment) {
+      return res.status(404).json({
+        success: false,
+        message: 'Payment not found',
+      });
+    }
+
+    const order = await Order.findById(orderId);
+    if (!order) {
+      return res.status(404).json({
+        success: false,
+        message: 'Order not found',
+      });
+    }
+
+    if (String(payment.order) !== String(order._id)) {
+      return res.status(400).json({
+        success: false,
+        message: 'Payment does not belong to the given order',
+      });
+    }
+
+    let isSucceeded = false;
+    let remoteStatus = 'succeeded';
+    let resolvedIntentId = paymentIntentId || null;
+
+    if (stripe && paymentIntentId) {
+      const intent = await stripe.paymentIntents.retrieve(paymentIntentId);
+      remoteStatus = String(intent?.status || '').toLowerCase();
+      resolvedIntentId = intent?.id || paymentIntentId;
+      isSucceeded = remoteStatus === 'succeeded';
+    } else {
+      // Student/demo mode fallback when live Stripe credentials are unavailable.
+      isSucceeded = true;
+      remoteStatus = 'succeeded';
+      resolvedIntentId = paymentIntentId || `pi_mock_${Date.now()}`;
+    }
+
+    if (!isSucceeded) {
+      payment.status = remoteStatus === 'processing' ? 'processing' : 'failed';
+      payment.failureReason = `Stripe status: ${remoteStatus}`;
+      payment.updatedAt = Date.now();
+      await payment.save();
+
+      order.paymentStatus = payment.status === 'failed' ? 'failed' : 'pending';
+      order.updatedAt = Date.now();
+      await order.save();
+
+      return res.status(400).json({
+        success: false,
+        message: `Stripe payment not completed (status: ${remoteStatus})`,
+      });
+    }
+
+    payment.status = 'completed';
+    payment.stripePaymentId = resolvedIntentId;
+    payment.transactionId = resolvedIntentId;
+    payment.payoutStatus = 'pending';
+    payment.updatedAt = Date.now();
+    await payment.save();
+
+    order.paymentStatus = 'completed';
+    order.payment = payment._id;
+    order.status = 'confirmed';
+    order.updatedAt = Date.now();
+    await order.save();
+
+    res.json({
+      success: true,
+      message: 'Stripe payment verified successfully',
+      payment,
+      order,
     });
   } catch (error) {
     res.status(500).json({
@@ -312,9 +478,7 @@ router.post('/wallet/pay', authenticateToken, async (req, res) => {
       currency: 'INR',
       method: 'wallet',
       status: 'processing',
-      commissionRate: PLATFORM_COMMISSION_PERCENT,
-      ...calculateSettlement(amount),
-      payoutStatus: 'pending',
+      ...buildSettlementPayload(order, amount),
       walletDetails: {
         walletProvider: walletProvider || 'paytm',
         transactionRef: `WAL_${Date.now()}`,
@@ -411,9 +575,7 @@ router.post('/cod/initiate', authenticateToken, async (req, res) => {
       currency: 'INR',
       method: 'cod',
       status: 'initiated',
-      commissionRate: PLATFORM_COMMISSION_PERCENT,
-      ...calculateSettlement(amount),
-      payoutStatus: 'pending',
+      ...buildSettlementPayload(order, amount),
       codDetails: {
         expectedDeliveryDate,
         paymentDueDate: expectedDeliveryDate,
@@ -502,16 +664,23 @@ router.post('/upi/initiate', authenticateToken, async (req, res) => {
     }
 
     // Create Razorpay order for UPI
-    const razorpayOrder = await razorpay.orders.create({
-      amount: amount * 100, // amount in paise
-      currency: 'INR',
-      receipt: `UPI-${orderId.toString()}`,
-      notes: {
-        orderId: orderId.toString(),
-        method: 'upi',
-        upiId: upiId || 'dynamic',
-      },
-    });
+    const razorpayOrder = razorpay
+      ? await razorpay.orders.create({
+          amount: amount * 100, // amount in paise
+          currency: 'INR',
+          receipt: `UPI-${orderId.toString()}`,
+          notes: {
+            orderId: orderId.toString(),
+            method: 'upi',
+            upiId: upiId || 'dynamic',
+          },
+        })
+      : {
+          id: `order_upi_mock_${Date.now()}`,
+          amount: amount * 100,
+          currency: 'INR',
+          receipt: `UPI-${orderId.toString()}`,
+        };
 
     const payment = await Payment.create({
       order: orderId,
@@ -520,9 +689,7 @@ router.post('/upi/initiate', authenticateToken, async (req, res) => {
       currency: 'INR',
       method: 'upi',
       status: 'initiated',
-      commissionRate: PLATFORM_COMMISSION_PERCENT,
-      ...calculateSettlement(amount),
-      payoutStatus: 'pending',
+      ...buildSettlementPayload(order, amount),
       upiDetails: {
         upiId: upiId || 'user_provided',
       },
@@ -533,6 +700,7 @@ router.post('/upi/initiate', authenticateToken, async (req, res) => {
       razorpayOrder,
       paymentId: payment._id,
       message: 'UPI payment initiated. Complete payment within 15 minutes.',
+      isMock: !razorpay,
     });
   } catch (error) {
     res.status(500).json({
@@ -568,6 +736,53 @@ router.get('/upi/status/:paymentId', authenticateToken, async (req, res) => {
       upiId: payment.upiDetails?.upiId,
       amount: payment.amount,
       createdAt: payment.createdAt,
+    });
+  } catch (error) {
+    res.status(500).json({
+      success: false,
+      message: error.message,
+    });
+  }
+});
+
+// Farmer payout ledger view (virtual split model)
+router.get('/farmer/payouts', authenticateToken, async (req, res) => {
+  try {
+    if (req.user.role !== 'farmer') {
+      return res.status(403).json({
+        success: false,
+        message: 'Only farmers can view payout ledger',
+      });
+    }
+
+    const payments = await Payment.find({ 'farmerAllocations.farmer': req.user.id })
+      .populate('order', 'orderNumber totalAmount status paymentStatus')
+      .sort({ createdAt: -1 })
+      .lean();
+
+    const payouts = payments.map((payment) => {
+      const allocation = (payment.farmerAllocations || []).find(
+        (item) => String(item.farmer) === String(req.user.id)
+      );
+
+      return {
+        paymentId: payment._id,
+        order: payment.order,
+        method: payment.method,
+        paymentStatus: payment.status,
+        payoutStatus: payment.payoutStatus,
+        payoutReference: payment.payoutReference || null,
+        payoutProcessedAt: payment.payoutProcessedAt || null,
+        grossAmount: allocation?.grossAmount || 0,
+        platformFee: allocation?.platformFee || 0,
+        payoutAmount: allocation?.payoutAmount || 0,
+        createdAt: payment.createdAt,
+      };
+    });
+
+    res.json({
+      success: true,
+      payouts,
     });
   } catch (error) {
     res.status(500).json({

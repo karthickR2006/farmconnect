@@ -4,6 +4,33 @@ import { useNavigate } from 'react-router-dom';
 import { toast } from 'react-toastify';
 import useAuthStore from '../../store/authStore';
 import useTranslation from '../../hooks/useTranslation';
+import { CardElement, Elements, useElements, useStripe } from '@stripe/react-stripe-js';
+import { loadStripe } from '@stripe/stripe-js';
+
+const stripePublicKey = process.env.REACT_APP_STRIPE_PUBLISHABLE_KEY;
+const stripePromise = stripePublicKey ? loadStripe(stripePublicKey) : null;
+
+const StripeCardSection = ({ onConfirm, loading, t }) => {
+  const stripe = useStripe();
+  const elements = useElements();
+
+  return (
+    <div className="mt-4 border rounded-lg p-4 bg-gray-50">
+      <p className="text-sm font-semibold text-gray-700 mb-3">{t('enterCardDetails')}</p>
+      <div className="border border-gray-300 rounded-lg px-3 py-3 bg-white">
+        <CardElement options={{ hidePostalCode: true }} />
+      </div>
+      <button
+        type="button"
+        onClick={() => onConfirm(stripe, elements)}
+        disabled={loading || !stripe || !elements}
+        className="mt-3 w-full bg-indigo-600 hover:bg-indigo-700 text-white py-2 rounded-lg font-semibold disabled:bg-gray-400 disabled:cursor-not-allowed"
+      >
+        {loading ? t('processing') : t('payWithCardNow')}
+      </button>
+    </div>
+  );
+};
 
 const Checkout = () => {
   const [cart, setCart] = useState([]);
@@ -22,6 +49,7 @@ const Checkout = () => {
   const [preferredDeliveryTime, setPreferredDeliveryTime] = useState('');
   const [loading, setLoading] = useState(false);
   const [detectingLocation, setDetectingLocation] = useState(false);
+  const [stripeSession, setStripeSession] = useState(null);
   const navigate = useNavigate();
   const { user } = useAuthStore();
   const { t } = useTranslation();
@@ -174,6 +202,50 @@ const Checkout = () => {
         return;
       }
 
+      if (paymentMethod === 'card') {
+        const stripeRes = await paymentAPI.initiateStripe({
+          orderId,
+          amount: total,
+        });
+        const stripeData = stripeRes?.data || stripeRes;
+
+        if (!stripeData?.success) {
+          toast.error(stripeData?.message || t('paymentFailure'));
+          return;
+        }
+
+        if (stripeData.isMock) {
+          const verifyMockRes = await paymentAPI.verifyStripe({
+            orderId,
+            paymentId: stripeData.paymentId,
+            paymentIntentId: `pi_mock_${Date.now()}`,
+          });
+
+          if (verifyMockRes?.data?.success) {
+            toast.success(t('paymentSuccess'));
+            localStorage.removeItem('cart');
+            localStorage.removeItem('cartTotal');
+            setTimeout(() => navigate('/orders'), 1200);
+          } else {
+            toast.error(verifyMockRes?.data?.message || t('paymentVerificationFailed'));
+          }
+          return;
+        }
+
+        if (!stripePromise) {
+          toast.error(t('stripeNotConfigured'));
+          return;
+        }
+
+        setStripeSession({
+          clientSecret: stripeData.clientSecret,
+          paymentId: stripeData.paymentId,
+          orderId,
+        });
+        toast.info(t('enterCardDetails'));
+        return;
+      }
+
       const selectedMethod = paymentMethod === 'card' ? 'card' : 'upi';
 
       const payRes = await paymentAPI.initiateRazorpay({
@@ -217,6 +289,59 @@ const Checkout = () => {
         const msg = error.response?.data?.message || t('paymentFailure');
         toast.error(msg);
       }
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleStripeCardConfirm = async (stripe, elements) => {
+    if (!stripe || !elements || !stripeSession?.clientSecret) {
+      toast.error(t('failedLoadPaymentGateway'));
+      return;
+    }
+
+    try {
+      setLoading(true);
+
+      const cardElement = elements.getElement(CardElement);
+      if (!cardElement) {
+        toast.error(t('enterCardDetails'));
+        return;
+      }
+
+      const result = await stripe.confirmCardPayment(stripeSession.clientSecret, {
+        payment_method: {
+          card: cardElement,
+          billing_details: {
+            name: customerName,
+            phone: customerPhone,
+            email: user?.email || '',
+          },
+        },
+      });
+
+      if (result.error) {
+        toast.error(result.error.message || t('paymentFailure'));
+        return;
+      }
+
+      const verifyRes = await paymentAPI.verifyStripe({
+        orderId: stripeSession.orderId,
+        paymentId: stripeSession.paymentId,
+        paymentIntentId: result.paymentIntent?.id,
+      });
+
+      if (verifyRes?.data?.success) {
+        toast.success(t('paymentSuccess'));
+        localStorage.removeItem('cart');
+        localStorage.removeItem('cartTotal');
+        setStripeSession(null);
+        setTimeout(() => navigate('/orders'), 1200);
+      } else {
+        toast.error(verifyRes?.data?.message || t('paymentVerificationFailed'));
+      }
+    } catch (error) {
+      toast.error(error.response?.data?.message || t('paymentFailure'));
     } finally {
       setLoading(false);
     }
@@ -454,6 +579,12 @@ const Checkout = () => {
                     <p className="text-sm text-gray-600">{t('cardPaymentDesc')}</p>
                   </span>
                 </label>
+
+                {paymentMethod === 'card' && stripeSession?.clientSecret && stripePromise && (
+                  <Elements stripe={stripePromise} options={{ clientSecret: stripeSession.clientSecret }}>
+                    <StripeCardSection onConfirm={handleStripeCardConfirm} loading={loading} t={t} />
+                  </Elements>
+                )}
               </div>
             </div>
           </div>

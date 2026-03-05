@@ -48,6 +48,26 @@ const paymentSchema = new mongoose.Schema({
   },
   payoutProcessedAt: Date,
   payoutReference: String,
+  farmerAllocations: [
+    {
+      farmer: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+      },
+      grossAmount: {
+        type: Number,
+        default: 0,
+      },
+      platformFee: {
+        type: Number,
+        default: 0,
+      },
+      payoutAmount: {
+        type: Number,
+        default: 0,
+      },
+    },
+  ],
   transactionId: String,
   razorpayPaymentId: String,
   stripePaymentId: String,

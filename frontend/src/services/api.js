@@ -54,6 +54,7 @@ export const paymentAPI = {
   initiateRazorpay: (data) => api.post('/payments/razorpay/initiate', data),
   verifyRazorpay: (data) => api.post('/payments/razorpay/verify', data),
   initiateStripe: (data) => api.post('/payments/stripe/initiate', data),
+  verifyStripe: (data) => api.post('/payments/stripe/verify', data),
   initiateCod: (data) => api.post('/payments/cod/initiate', data),
   initiateWallet: (data) => api.post('/payments/wallet/pay', data),
   // Generic mock payment endpoints

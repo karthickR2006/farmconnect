@@ -183,7 +183,7 @@ router.put('/:id/status', authenticateToken, authorizeRole('farmer', 'admin'), a
     const { status } = req.body;
 
     const normalizedStatus = String(status || '').toLowerCase();
-    const allowedStatuses = ['pending', 'preparing', 'out_for_delivery', 'delivered', 'cancelled'];
+    const allowedStatuses = ['pending', 'confirmed', 'preparing', 'out_for_delivery', 'delivered', 'cancelled'];
     if (!allowedStatuses.includes(normalizedStatus)) {
       return res.status(400).json({
         success: false,
@@ -212,12 +212,13 @@ router.put('/:id/status', authenticateToken, authorizeRole('farmer', 'admin'), a
       }
 
       const currentStatus = String(order.status || '').toLowerCase();
-      const isConfirmAction = currentStatus === 'pending' && normalizedStatus === 'preparing';
+      const isConfirmAction = currentStatus === 'pending' && normalizedStatus === 'confirmed';
+      const isRejectAction = currentStatus === 'pending' && normalizedStatus === 'cancelled';
 
-      if (!isConfirmAction) {
+      if (!isConfirmAction && !isRejectAction) {
         return res.status(400).json({
           success: false,
-          message: 'Farmers can only confirm pending orders',
+          message: 'Farmers can only confirm or reject pending orders',
         });
       }
     }

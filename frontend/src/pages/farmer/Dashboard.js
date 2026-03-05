@@ -38,6 +38,8 @@ const FarmerDashboard = () => {
   const [restockQtyByProduct, setRestockQtyByProduct] = useState({});
   const [restockingProductId, setRestockingProductId] = useState(null);
   const [confirmingOrderId, setConfirmingOrderId] = useState(null);
+  const [rejectingOrderId, setRejectingOrderId] = useState(null);
+  const [recentlyConfirmedOrderId, setRecentlyConfirmedOrderId] = useState(null);
   const [newProduct, setNewProduct] = useState({
     name: '',
     price: '',
@@ -119,14 +121,30 @@ const FarmerDashboard = () => {
   const handleConfirmOrder = async (orderId) => {
     try {
       setConfirmingOrderId(orderId);
-      await orderAPI.updateOrderStatus(orderId, { status: 'preparing' });
+      await orderAPI.updateOrderStatus(orderId, { status: 'confirmed' });
       toast.success(t('orderConfirmedSuccess'));
+      setRecentlyConfirmedOrderId(orderId);
+      setTimeout(() => setRecentlyConfirmedOrderId(null), 2200);
       fetchDashboardData();
     } catch (error) {
       const message = error.response?.data?.message || error.message || t('failedConfirmOrder');
       toast.error(message);
     } finally {
       setConfirmingOrderId(null);
+    }
+  };
+
+  const handleRejectOrder = async (orderId) => {
+    try {
+      setRejectingOrderId(orderId);
+      await orderAPI.updateOrderStatus(orderId, { status: 'cancelled' });
+      toast.success(t('orderRejectedSuccess'));
+      fetchDashboardData();
+    } catch (error) {
+      const message = error.response?.data?.message || error.message || t('failedRejectOrder');
+      toast.error(message);
+    } finally {
+      setRejectingOrderId(null);
     }
   };
 
@@ -652,7 +670,14 @@ const FarmerDashboard = () => {
                               : 'bg-red-100 text-red-800';
 
                     return (
-                  <div key={order._id} className="border-l-4 border-blue-500 pl-4 py-3 hover:bg-blue-50 rounded transition">
+                  <div
+                    key={order._id}
+                    className={`border-l-4 pl-4 py-3 rounded transition ${
+                      recentlyConfirmedOrderId === order._id
+                        ? 'border-green-500 bg-green-50 ring-2 ring-green-200 shadow'
+                        : 'border-blue-500 hover:bg-blue-50'
+                    }`}
+                  >
                     <div className="flex justify-between items-start mb-2">
                       <div>
                         <p className="font-bold text-gray-800">{order.orderNumber}</p>
@@ -677,8 +702,13 @@ const FarmerDashboard = () => {
                         <p className="text-gray-500">{t('itemsSold')}: {order.items.length}</p>
                       </div>
                     )}
+                    {recentlyConfirmedOrderId === order._id && (
+                      <div className="mt-2 text-xs font-semibold text-green-700 animate-pulse">
+                        {t('orderConfirmedEffect')}
+                      </div>
+                    )}
                     {status === 'pending' && (
-                      <div className="mt-3">
+                      <div className="mt-3 flex items-center gap-2">
                         <button
                           type="button"
                           onClick={() => handleConfirmOrder(order._id)}
@@ -686,6 +716,14 @@ const FarmerDashboard = () => {
                           className="bg-blue-600 text-white px-3 py-2 rounded text-sm font-semibold hover:bg-blue-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
                         >
                           {confirmingOrderId === order._id ? t('confirming') : t('confirmOrder')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRejectOrder(order._id)}
+                          disabled={rejectingOrderId === order._id}
+                          className="bg-red-600 text-white px-3 py-2 rounded text-sm font-semibold hover:bg-red-700 disabled:bg-gray-400 disabled:cursor-not-allowed"
+                        >
+                          {rejectingOrderId === order._id ? t('processing') : t('rejectOrder')}
                         </button>
                       </div>
                     )}
